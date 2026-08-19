@@ -51,6 +51,9 @@ export default function CallScreen({
     if (localVideoRef.current) {
       const src = isScreenSharing && screenStream ? screenStream : localStream;
       localVideoRef.current.srcObject = src || null;
+      if (src) {
+        localVideoRef.current.play().catch(e => console.error('[Media] Local video play error:', e));
+      }
     }
   }, [localStream, screenStream, isScreenSharing]);
 
@@ -59,6 +62,7 @@ export default function CallScreen({
   useEffect(() => {
     if (remoteVideoRef.current && remoteParticipant?.stream) {
       remoteVideoRef.current.srcObject = remoteParticipant.stream;
+      remoteVideoRef.current.play().catch(e => console.error('[Media] Remote video play error:', e));
     }
   }, [remoteParticipant?.stream]);
 

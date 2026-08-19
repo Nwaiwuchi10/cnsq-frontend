@@ -60,9 +60,25 @@ export function useCallSignaling() {
     handleRemoteAnswer,
     handleIceCandidate,
     replaceVideoTrack,
-    closePeer,
     closeAllPeers,
   } = useWebRTC(socketRef);
+
+  // Keep latest callbacks in a ref to avoid stale closures in socket listeners
+  const callbacksRef = useRef({
+    createPeer,
+    handleRemoteOffer,
+    handleRemoteAnswer,
+    handleIceCandidate,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      createPeer,
+      handleRemoteOffer,
+      handleRemoteAnswer,
+      handleIceCandidate,
+    };
+  }, [createPeer, handleRemoteOffer, handleRemoteAnswer, handleIceCandidate]);
 
   // ─────────────────────────────── CONNECT ──────────────────────────────────
 
@@ -97,8 +113,9 @@ export function useCallSignaling() {
       startDurationTimer();
 
       // Create peer connection to the user who just accepted
-      if (activeCall) {
-        createPeer(userId, callId, true /* we are initiator */);
+      const currentActiveCall = useCallStore.getState().activeCall;
+      if (currentActiveCall) {
+        callbacksRef.current.createPeer(userId, callId, true /* we are initiator */);
       }
     });
 
@@ -126,15 +143,15 @@ export function useCallSignaling() {
 
     // ── WebRTC signaling ──
     socket.on('call:webrtc-offer', async ({ callId, fromUserId, sdp }: { callId: string; fromUserId: number; sdp: RTCSessionDescriptionInit }) => {
-      await handleRemoteOffer(fromUserId, callId, sdp);
+      await callbacksRef.current.handleRemoteOffer(fromUserId, callId, sdp);
     });
 
     socket.on('call:webrtc-answer', async ({ fromUserId, sdp }: { fromUserId: number; sdp: RTCSessionDescriptionInit }) => {
-      await handleRemoteAnswer(fromUserId, sdp);
+      await callbacksRef.current.handleRemoteAnswer(fromUserId, sdp);
     });
 
     socket.on('call:ice-candidate', async ({ fromUserId, candidate }: { fromUserId: number; candidate: RTCIceCandidateInit }) => {
-      await handleIceCandidate(fromUserId, candidate);
+      await callbacksRef.current.handleIceCandidate(fromUserId, candidate);
     });
 
     // ── In-call control events ──
@@ -163,7 +180,8 @@ export function useCallSignaling() {
     });
 
     socket.on('call:participant-added', ({ callId, participant }: { callId: string; participant: any }) => {
-      if (activeCall?.callId === callId) {
+      const currentActiveCall = useCallStore.getState().activeCall;
+      if (currentActiveCall?.callId === callId) {
         updateParticipant(participant.userId, {
           firstName: participant.firstName,
           lastName: participant.lastName,
@@ -178,7 +196,8 @@ export function useCallSignaling() {
     });
 
     socket.on('call:left', ({ callId, userId }: { callId: string; userId: number }) => {
-      if (activeCall?.callId === callId) {
+      const currentActiveCall = useCallStore.getState().activeCall;
+      if (currentActiveCall?.callId === callId) {
         removeParticipant(userId);
       }
     });
@@ -223,6 +242,7 @@ export function useCallSignaling() {
 
   const playRingtone = (incoming: boolean) => {
     try {
+      stopRingtone(); // Stop any existing ringtone first
       // Use Web Audio API oscillator for ringtone (no external files needed)
       const ctx = new AudioContext();
       const osc = ctx.createOscillator();

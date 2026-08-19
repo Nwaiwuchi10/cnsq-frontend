@@ -40,9 +40,10 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
       const pc = createPeerConnection();
 
       // Add local tracks to peer connection
-      if (localStream) {
-        localStream.getTracks().forEach((track) => {
-          pc.addTrack(track, localStream);
+      const currentLocalStream = useCallStore.getState().localStream;
+      if (currentLocalStream) {
+        currentLocalStream.getTracks().forEach((track) => {
+          pc.addTrack(track, currentLocalStream);
         });
       }
 
