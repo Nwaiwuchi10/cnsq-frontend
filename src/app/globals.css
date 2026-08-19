@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #f4f6fc;
+  /* Very light blueish gray as seen in light mode bg */
+  --foreground: #171717;
+}
+
+.dark {
+  --background: #0d0d0d;
+  /* Very dark background as seen in dark mode */
+  --foreground: #ededed;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Ensure text is always visible on inputs when typing (fixes iOS text blending) */
+/* input, textarea, select {
+  color: inherit;
+} */
+
+.dark input,
+.dark textarea,
+.dark select {
+  color: #ededed;
+}
+
+.light input,
+.light textarea,
+.light select {
+  color: #171717;
+}
+
+/* ── PWA / Safe-area utilities ────────────────────────────────── */
+/* Pushes content below iPhone notch / Dynamic Island */
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 
+   We apply safe-area padding to the main navigation elements.
+   Using env() is safe because it defaults to 0px in browsers that don't support it 
+   or when not in a safe-area context.
+*/
+
+/* Public-facing Navbar (Navbar.tsx) */
+nav.pwa-nav {
+  padding-top: var(--safe-area-top) !important;
+}
+
+/* Staff-dashboard Header (Header.tsx) */
+header.pwa-header {
+  padding-top: var(--safe-area-top) !important;
+  height: calc(5rem + var(--safe-area-top)) !important;
+}
+
+/* Mobile hamburger/menu button inside StaffLayout — shift it down too */
+div.pwa-mobile-menu-btn {
+  top: calc(var(--safe-area-top) + 1rem) !important;
+}
+
+/* Sidebar safe area support */
+aside.pwa-sidebar {
+  padding-bottom: var(--safe-area-bottom) !important;
+}
+
+.pwa-sidebar-header {
+  padding-top: var(--safe-area-top) !important;
+  /* Increase height to maintain spacing if padding is added */
+  height: calc(5rem + var(--safe-area-top)) !important;
+}
+
+/* Ensure the main content below fixed navbars also respects the safe area */
+.pwa-content-shift {
+  margin-top: var(--safe-area-top);
+}
+
+
+
+/* Slide-up animation for the PWA install banner */
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(1.5rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
