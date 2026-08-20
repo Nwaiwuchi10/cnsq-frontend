@@ -37,6 +37,8 @@ export interface IncomingCallInfo {
     avatar?: string | null;
   };
   conversationName?: string | null;
+  /** The userId of the person who started the call (same as caller.id) */
+  initiatorId?: number;
 }
 
 export interface ActiveCallInfo {

@@ -16,7 +16,6 @@ import IncomingCallModal from "./IncomingCallModal";
 import CallScreen from "./CallScreen";
 import GroupCallScreen from "./GroupCallScreen";
 import MinimizedCallPill from "./MinimizedCallPill";
-import { useMediaDevices } from "../hooks/useMediaDevices";
 
 export default function CallProvider() {
   const {
@@ -25,9 +24,11 @@ export default function CallProvider() {
     declineCall,
     endCall,
     inviteParticipant,
+    kickParticipant,
     handleToggleMute,
     handleToggleVideo,
     handleScreenShare,
+    handleFlipCamera,
     handleRaiseHand,
     sendReaction,
   } = useCallSignaling();
@@ -36,7 +37,8 @@ export default function CallProvider() {
   const activeCall = useCallStore((s) => s.activeCall);
   const isMinimized = useCallStore((s) => s.isMinimized);
   const setMinimized = useCallStore((s) => s.setMinimized);
-  const { flipCamera } = useMediaDevices();
+  const isSpeakerOn = useCallStore((s) => s.isSpeakerOn);
+  const setSpeakerOn = useCallStore((s) => s.setSpeakerOn);
 
   const [currentUserId, setCurrentUserId] = useState<number>(0);
 
@@ -49,6 +51,16 @@ export default function CallProvider() {
       } catch (e) {}
     }
   }, []);
+
+  /** Toggle speaker on/off — controls remote audio output */
+  const handleToggleSpeaker = (on: boolean) => {
+    setSpeakerOn(on);
+  };
+
+  /** Toggle minimize — shrink call screen to floating pill */
+  const handleToggleMinimize = () => {
+    setMinimized(!isMinimized);
+  };
 
   const isInCall = status === "active" || status === "initiating" || status === "ringing_outgoing";
   const isGroupCall = activeCall?.scope === "group";
@@ -67,7 +79,9 @@ export default function CallProvider() {
           onToggleScreenShare={handleScreenShare}
           onRaiseHand={handleRaiseHand}
           onSendReaction={sendReaction}
-          onFlipCamera={flipCamera}
+          onFlipCamera={handleFlipCamera}
+          onToggleSpeaker={handleToggleSpeaker}
+          onToggleMinimize={handleToggleMinimize}
           onMinimize={() => setMinimized(true)}
         />
       )}
@@ -81,10 +95,13 @@ export default function CallProvider() {
           onToggleScreenShare={handleScreenShare}
           onRaiseHand={handleRaiseHand}
           onSendReaction={sendReaction}
-          onFlipCamera={flipCamera}
+          onFlipCamera={handleFlipCamera}
+          onToggleSpeaker={handleToggleSpeaker}
+          onToggleMinimize={handleToggleMinimize}
           onMinimize={() => setMinimized(true)}
           currentUserId={currentUserId}
           onAddParticipant={inviteParticipant}
+          onKickParticipant={kickParticipant}
         />
       )}
 

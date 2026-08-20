@@ -96,7 +96,7 @@ export default function CallControls({
       )}
 
       {/* Controls bar */}
-      <div className="flex items-center justify-center gap-2 sm:gap-3 px-3 sm:px-6 py-3 sm:py-4 bg-[#0f1116]/80 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl overflow-x-auto no-scrollbar max-w-full">
+      <div className="grid grid-cols-4 sm:flex sm:flex-row items-stretch sm:items-center justify-center gap-2 sm:gap-3 p-3 sm:px-6 sm:py-4 bg-[#0f1116]/90 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl w-[95vw] max-w-md sm:w-auto sm:max-w-none mx-auto overflow-visible">
         {/* Mute */}
         <ControlButton
           id="call-mute-btn"
@@ -129,7 +129,7 @@ export default function CallControls({
         />
 
         {/* Screen share (desktop only) */}
-        <div className="hidden md:block">
+        <div className="hidden md:block w-full sm:w-auto">
           <ControlButton
             id="call-screen-btn"
             active={isScreenSharing}
@@ -143,7 +143,7 @@ export default function CallControls({
 
         {/* Flip camera (mobile) */}
         {onFlipCamera && (
-          <div className="md:hidden">
+          <div className="md:hidden w-full sm:w-auto">
             <ControlButton
               id="call-flip-btn"
               active={false}
@@ -203,13 +203,13 @@ export default function CallControls({
         )}
 
         {/* Divider */}
-        <div className="w-px h-8 bg-white/10" />
+        <div className="hidden sm:block w-px h-8 bg-white/10" />
 
         {/* End call */}
         <button
           id="call-end-btn"
           onClick={onEnd}
-          className="flex flex-col items-center gap-1 px-5 py-3 rounded-xl bg-red-500 hover:bg-red-400 active:scale-95 transition-all duration-200 shadow-lg shadow-red-500/30"
+          className="col-span-4 sm:col-span-1 flex flex-col items-center justify-center gap-1 px-5 py-3 rounded-xl bg-red-500 hover:bg-red-400 active:scale-95 transition-all duration-200 shadow-lg shadow-red-500/30 w-full sm:w-auto"
           title="End call"
         >
           <PhoneOff size={22} className="text-white" />
@@ -230,6 +230,7 @@ interface ControlButtonProps {
   active?: boolean;
   activeColor?: string;
   iconColor?: string;
+  className?: string;
 }
 
 function ControlButton({
@@ -240,20 +241,21 @@ function ControlButton({
   active,
   activeColor = "bg-white/10 border-white/20",
   iconColor = "text-white",
+  className = "",
 }: ControlButtonProps) {
   return (
     <button
       id={id}
       onClick={onClick}
-      className={`flex flex-col items-center gap-1 px-2 sm:px-3 py-2 sm:py-2.5 rounded-xl border transition-all duration-200 active:scale-95 ${
+      className={`flex flex-col items-center justify-center gap-1 w-full px-2 sm:px-3 py-2 sm:py-2.5 rounded-xl border transition-all duration-200 active:scale-95 ${
         active
           ? activeColor
           : "bg-white/10 hover:bg-white/20 border-transparent"
-      }`}
+      } ${className}`}
       title={label}
     >
       <span className={iconColor}>{icon}</span>
-      <span className="text-[10px] text-white/60 font-medium">{label}</span>
+      <span className="text-[10px] text-white/60 font-medium whitespace-nowrap">{label}</span>
     </button>
   );
 }

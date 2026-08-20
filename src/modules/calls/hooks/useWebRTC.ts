@@ -2,7 +2,6 @@
 import { useCallback, useRef } from 'react';
 import { useCallStore } from '@/store/callStore';
 import { createPeerConnection } from '../utils/webrtc.utils';
-import type { Socket } from 'socket.io-client';
 
 /**
  * useWebRTC — manages P2P WebRTC peer connections for DM and group calls.
@@ -15,9 +14,7 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
   const peerConnections = useRef<Map<number, RTCPeerConnection>>(new Map());
 
   const setParticipantStream = useCallStore((s) => s.setParticipantStream);
-  const addParticipant = useCallStore((s) => s.addParticipant);
   const removeParticipant = useCallStore((s) => s.removeParticipant);
-  const localStream = useCallStore((s) => s.localStream);
   const setLocalPoorConnection = useCallStore((s) => s.setLocalPoorConnection);
 
   /**
@@ -39,7 +36,7 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
 
       const pc = createPeerConnection();
 
-      // Add local tracks to peer connection
+      // Add ALL local tracks to peer connection (audio + video if available)
       const currentLocalStream = useCallStore.getState().localStream;
       if (currentLocalStream) {
         currentLocalStream.getTracks().forEach((track) => {
@@ -59,43 +56,54 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
       };
 
       // When remote tracks arrive — store stream in Zustand
-      pc.ontrack = ({ streams }) => {
-        if (streams && streams[0]) {
-          setParticipantStream(targetUserId, streams[0]);
+      // This fires for EVERY new track (audio, video, screen share)
+      pc.ontrack = ({ streams, track }) => {
+        const stream = streams?.[0];
+        if (stream) {
+          setParticipantStream(targetUserId, stream);
+        }
+        // Log for debugging
+        console.log(`[WebRTC] Track received from ${targetUserId}: kind=${track.kind}, id=${track.id}`);
+      };
+
+      // ── Negotiation needed — handle mid-call renegotiation (e.g., adding screen share track) ──
+      pc.onnegotiationneeded = async () => {
+        // Only the "local initiator" side should renegotiate to avoid glare
+        if (!isInitiator) return;
+        try {
+          if (pc.signalingState !== 'stable') return; // avoid glare
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true,
+          });
+          if (pc.signalingState !== 'stable') return;
+          await pc.setLocalDescription(offer);
+          if (socketRef.current && pc.localDescription) {
+            socketRef.current.emit('call:webrtc-offer', {
+              callId,
+              targetUserId,
+              sdp: pc.localDescription,
+            });
+          }
+        } catch (e) {
+          console.error('[WebRTC] Renegotiation failed:', e);
         }
       };
 
       // Connection state logging & network quality monitoring
       pc.onconnectionstatechange = () => {
-        console.log(
-          `[WebRTC] Peer ${targetUserId} connection: ${pc.connectionState}`,
-        );
-        if (
-          pc.connectionState === 'failed' ||
-          pc.connectionState === 'disconnected'
-        ) {
+        console.log(`[WebRTC] Peer ${targetUserId} connection: ${pc.connectionState}`);
+        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
           setLocalPoorConnection(true);
-          // Notify poor connection
           if (socketRef.current) {
-            socketRef.current.emit('call:network-quality', {
-              callId,
-              hasPoorConnection: true,
-            });
+            socketRef.current.emit('call:network-quality', { callId, hasPoorConnection: true });
           }
           // Attempt restart ICE
-          try {
-            pc.restartIce();
-          } catch (e) {
-            console.warn('[WebRTC] ICE restart failed:', e);
-          }
+          try { pc.restartIce(); } catch (e) { console.warn('[WebRTC] ICE restart failed:', e); }
         } else if (pc.connectionState === 'connected') {
           setLocalPoorConnection(false);
-          // Connection restored
           if (socketRef.current) {
-            socketRef.current.emit('call:network-quality', {
-              callId,
-              hasPoorConnection: false,
-            });
+            socketRef.current.emit('call:network-quality', { callId, hasPoorConnection: false });
           }
         }
       };
@@ -103,26 +111,16 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
       pc.oniceconnectionstatechange = () => {
         if (pc.iceConnectionState === 'disconnected') {
           setLocalPoorConnection(true);
-          if (socketRef.current) {
-            socketRef.current.emit('call:network-quality', {
-              callId,
-              hasPoorConnection: true,
-            });
-          }
-        } else if (pc.iceConnectionState === 'connected') {
+          socketRef.current?.emit('call:network-quality', { callId, hasPoorConnection: true });
+        } else if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           setLocalPoorConnection(false);
-          if (socketRef.current) {
-            socketRef.current.emit('call:network-quality', {
-              callId,
-              hasPoorConnection: false,
-            });
-          }
+          socketRef.current?.emit('call:network-quality', { callId, hasPoorConnection: false });
         }
       };
 
       peerConnections.current.set(targetUserId, pc);
 
-      // If caller — create and send offer
+      // If we are the initiator — create and send offer
       if (isInitiator) {
         pc.createOffer({
           offerToReceiveAudio: true,
@@ -143,7 +141,7 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
 
       return pc;
     },
-    [localStream, socketRef, setParticipantStream],
+    [socketRef, setParticipantStream, setLocalPoorConnection],
   );
 
   /**
@@ -161,6 +159,11 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
       }
 
       try {
+        // Handle offer when in wrong state (can happen with renegotiation)
+        if (pc.signalingState !== 'stable') {
+          console.warn('[WebRTC] Received offer in non-stable state, rolling back...');
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -187,6 +190,10 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
       const pc = peerConnections.current.get(fromUserId);
       if (!pc) return;
       try {
+        if (pc.signalingState !== 'have-local-offer') {
+          console.warn(`[WebRTC] Ignoring answer from ${fromUserId}, not in have-local-offer state: ${pc.signalingState}`);
+          return;
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
       } catch (e) {
         console.error('[WebRTC] Handle answer failed:', e);
@@ -196,14 +203,19 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
   );
 
   /**
-   * Handle incoming ICE candidate
+   * Handle incoming ICE candidate — queue if not ready
    */
   const handleIceCandidate = useCallback(
     async (fromUserId: number, candidate: RTCIceCandidateInit) => {
       const pc = peerConnections.current.get(fromUserId);
       if (!pc) return;
       try {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        // Only add ICE candidate if remote description is set
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } else {
+          console.warn('[WebRTC] Received ICE candidate before remote description, ignoring');
+        }
       } catch (e) {
         console.error('[WebRTC] Add ICE candidate failed:', e);
       }
@@ -212,33 +224,78 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
   );
 
   /**
-   * Replace local video track in all peer connections (screen share / camera toggle)
+   * Replace or add local video track in all peer connections.
+   *
+   * Used for:
+   *   - Starting screen share (replaces camera video with screen video)
+   *   - Stopping screen share (restores camera video)
+   *   - Flipping camera
+   *
+   * @param newStream  The new stream containing the video track to use. Pass null to stop video.
+   * @param callId     Required when adding a new track (for renegotiation in audio-only calls).
    */
-  const replaceVideoTrack = useCallback((newStream: MediaStream) => {
-    const newTrack = newStream.getVideoTracks()[0];
-    if (!newTrack) return;
+  const replaceVideoTrack = useCallback(
+    async (newStream: MediaStream | null, callId?: string) => {
+      const newTrack = newStream ? newStream.getVideoTracks()[0] ?? null : null;
 
-    peerConnections.current.forEach((pc) => {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-      if (sender) {
-        sender.replaceTrack(newTrack).catch((e) =>
-          console.error('[WebRTC] replaceTrack failed:', e),
-        );
+      for (const [peerId, pc] of peerConnections.current.entries()) {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+
+        if (videoSender) {
+          // ── Case 1: Already has a video sender — just replace the track ──
+          // replaceTrack does NOT require renegotiation (RFC 8829)
+          try {
+            await videoSender.replaceTrack(newTrack);
+            console.log(`[WebRTC] replaceTrack to peer ${peerId}: ${newTrack ? 'new video' : 'null (no video)'}`);
+          } catch (e) {
+            console.error('[WebRTC] replaceTrack failed:', e);
+          }
+        } else if (newTrack && newStream && callId) {
+          // ── Case 2: No video sender yet (audio-only call) → addTrack triggers onnegotiationneeded ──
+          // onnegotiationneeded will handle the re-offer automatically if isInitiator.
+          // For non-initiators, we need to manually trigger renegotiation.
+          try {
+            pc.addTrack(newTrack, newStream);
+            console.log(`[WebRTC] addTrack (new video sender) to peer ${peerId}`);
+            // onnegotiationneeded fires → creates new offer automatically IF isInitiator.
+            // But since we don't know isInitiator here, we attempt renegotiation manually:
+            if (pc.signalingState === 'stable') {
+              const offer = await pc.createOffer({
+                offerToReceiveAudio: true,
+                offerToReceiveVideo: true,
+              });
+              await pc.setLocalDescription(offer);
+              if (socketRef.current && pc.localDescription) {
+                socketRef.current.emit('call:webrtc-offer', {
+                  callId,
+                  targetUserId: peerId,
+                  sdp: pc.localDescription,
+                });
+              }
+            }
+          } catch (e) {
+            console.error('[WebRTC] addTrack/renegotiate failed:', e);
+          }
+        }
       }
-    });
-  }, []);
+    },
+    [socketRef],
+  );
 
   /**
    * Close peer connection for a specific user (left the call)
    */
-  const closePeer = useCallback((userId: number) => {
-    const pc = peerConnections.current.get(userId);
-    if (pc) {
-      pc.close();
-      peerConnections.current.delete(userId);
-    }
-    removeParticipant(userId);
-  }, [removeParticipant]);
+  const closePeer = useCallback(
+    (userId: number) => {
+      const pc = peerConnections.current.get(userId);
+      if (pc) {
+        pc.close();
+        peerConnections.current.delete(userId);
+      }
+      removeParticipant(userId);
+    },
+    [removeParticipant],
+  );
 
   /**
    * Close ALL peer connections (call ended)
