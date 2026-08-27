@@ -12,10 +12,30 @@ import { createPeerConnection } from '../utils/webrtc.utils';
 export function useWebRTC(socketRef: React.RefObject<any>) {
   // peerConnections: Map<userId, RTCPeerConnection>
   const peerConnections = useRef<Map<number, RTCPeerConnection>>(new Map());
+  // pendingIceCandidates: Map<userId, RTCIceCandidateInit[]>
+  const pendingIceCandidates = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
 
   const setParticipantStream = useCallStore((s) => s.setParticipantStream);
   const removeParticipant = useCallStore((s) => s.removeParticipant);
   const setLocalPoorConnection = useCallStore((s) => s.setLocalPoorConnection);
+
+  /**
+   * Drain and apply all queued ICE candidates for a peer once remote description is set
+   */
+  const flushPendingCandidates = async (userId: number, pc: RTCPeerConnection) => {
+    const pending = pendingIceCandidates.current.get(userId);
+    if (pending && pending.length > 0) {
+      console.log(`[WebRTC] Flushing ${pending.length} pending ICE candidates for peer ${userId}`);
+      pendingIceCandidates.current.delete(userId);
+      for (const candidate of pending) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (e) {
+          console.error(`[WebRTC] Error adding queued ICE candidate for peer ${userId}:`, e);
+        }
+      }
+    }
+  };
 
   /**
    * Create a peer connection to a specific remote user
@@ -57,13 +77,21 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
 
       // When remote tracks arrive — store stream in Zustand
       // This fires for EVERY new track (audio, video, screen share)
-      pc.ontrack = ({ streams, track }) => {
-        const stream = streams?.[0];
-        if (stream) {
-          setParticipantStream(targetUserId, stream);
+      pc.ontrack = (event) => {
+        let stream = event.streams?.[0];
+        if (!stream) {
+          const existingStream = useCallStore.getState().participants[targetUserId]?.stream;
+          if (existingStream) {
+            if (!existingStream.getTracks().some((t) => t.id === event.track.id)) {
+              existingStream.addTrack(event.track);
+            }
+            stream = existingStream;
+          } else {
+            stream = new MediaStream([event.track]);
+          }
         }
-        // Log for debugging
-        console.log(`[WebRTC] Track received from ${targetUserId}: kind=${track.kind}, id=${track.id}`);
+        setParticipantStream(targetUserId, stream);
+        console.log(`[WebRTC] Track received from ${targetUserId}: kind=${event.track.kind}, id=${event.track.id}`);
       };
 
       // ── Negotiation needed — handle mid-call renegotiation (e.g., adding screen share track) ──
@@ -165,6 +193,9 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
           await pc.setLocalDescription({ type: 'rollback' });
         }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        // Flush any queued ICE candidates that arrived before offer was set
+        await flushPendingCandidates(fromUserId, pc);
+
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
@@ -195,6 +226,8 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
           return;
         }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        // Flush any queued ICE candidates that arrived before answer was set
+        await flushPendingCandidates(fromUserId, pc);
       } catch (e) {
         console.error('[WebRTC] Handle answer failed:', e);
       }
@@ -207,17 +240,19 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
    */
   const handleIceCandidate = useCallback(
     async (fromUserId: number, candidate: RTCIceCandidateInit) => {
+      if (!candidate) return;
       const pc = peerConnections.current.get(fromUserId);
-      if (!pc) return;
-      try {
-        // Only add ICE candidate if remote description is set
-        if (pc.remoteDescription) {
+      if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+        try {
           await pc.addIceCandidate(new RTCIceCandidate(candidate));
-        } else {
-          console.warn('[WebRTC] Received ICE candidate before remote description, ignoring');
+        } catch (e) {
+          console.error('[WebRTC] Add ICE candidate failed:', e);
         }
-      } catch (e) {
-        console.error('[WebRTC] Add ICE candidate failed:', e);
+      } else {
+        console.log(`[WebRTC] Queuing early ICE candidate for peer ${fromUserId}`);
+        const queue = pendingIceCandidates.current.get(fromUserId) || [];
+        queue.push(candidate);
+        pendingIceCandidates.current.set(fromUserId, queue);
       }
     },
     [],
@@ -257,8 +292,6 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
           try {
             pc.addTrack(newTrack, newStream);
             console.log(`[WebRTC] addTrack (new video sender) to peer ${peerId}`);
-            // onnegotiationneeded fires → creates new offer automatically IF isInitiator.
-            // But since we don't know isInitiator here, we attempt renegotiation manually:
             if (pc.signalingState === 'stable') {
               const offer = await pc.createOffer({
                 offerToReceiveAudio: true,
@@ -292,6 +325,7 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
         pc.close();
         peerConnections.current.delete(userId);
       }
+      pendingIceCandidates.current.delete(userId);
       removeParticipant(userId);
     },
     [removeParticipant],
@@ -303,6 +337,7 @@ export function useWebRTC(socketRef: React.RefObject<any>) {
   const closeAllPeers = useCallback(() => {
     peerConnections.current.forEach((pc) => pc.close());
     peerConnections.current.clear();
+    pendingIceCandidates.current.clear();
   }, []);
 
   return {

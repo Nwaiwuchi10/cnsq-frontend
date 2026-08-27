@@ -163,6 +163,7 @@ export function useCallSignaling() {
       // Add the newly-joined participant to the UI (if it's not me)
       if (myUserId !== userId) {
         const existingParticipants = state.participants;
+        const isVideo = state.activeCall?.type === 'video';
         if (!existingParticipants[userId]) {
           addParticipant({
             userId,
@@ -170,7 +171,7 @@ export function useCallSignaling() {
             lastName: userInfo?.lastName || '',
             avatar: userInfo?.avatar || null,
             muted: false,
-            videoEnabled: true,
+            videoEnabled: isVideo,
             speaking: false,
             handRaised: false,
             screenSharing: false,
@@ -193,6 +194,8 @@ export function useCallSignaling() {
     }) => {
       console.log(`[Signaling] Received existing-participants for call ${callId}:`, participants.map((p) => p.userId));
 
+      const isVideo = useCallStore.getState().activeCall?.type === 'video';
+
       // Add all existing participants to the UI
       for (const p of participants) {
         addParticipant({
@@ -201,7 +204,7 @@ export function useCallSignaling() {
           lastName: p.lastName,
           avatar: p.avatar,
           muted: false,
-          videoEnabled: true,
+          videoEnabled: isVideo,
           speaking: false,
           handRaised: false,
           screenSharing: false,
