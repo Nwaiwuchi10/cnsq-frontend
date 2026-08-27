@@ -13,6 +13,7 @@
  * Mount this ONCE globally in StaffLayout so it persists across navigation.
  */
 import { useCallback, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import io from 'socket.io-client';
 import { useCallStore } from '@/store/callStore';
 import { useMediaDevices } from './useMediaDevices';
@@ -53,6 +54,9 @@ export function useCallSignaling() {
   const speakingCleanupRef = useRef<(() => void) | null>(null);
   // Track previous screen sharing state to detect browser-button stop
   const prevScreenSharingRef = useRef(false);
+  const router = useRouter();
+  // Bug 2 fix: deduplicate SDP answers to prevent 'Called in wrong state: stable' spam
+  const processedAnswers = useRef<Set<string>>(new Set());
 
   const {
     status,
@@ -249,6 +253,17 @@ export function useCallSignaling() {
     });
 
     socket.on('call:webrtc-answer', async ({ fromUserId, sdp }: { fromUserId: number; sdp: RTCSessionDescriptionInit }) => {
+      // Bug 2 fix: deduplicate — the same answer can arrive multiple times if
+      // socket listeners were registered more than once or server retries.
+      const answerKey = `${fromUserId}:${sdp.sdp?.slice(0, 80) ?? 'unknown'}`;
+      if (processedAnswers.current.has(answerKey)) {
+        console.warn(`[Signaling] Duplicate answer from ${fromUserId} ignored.`);
+        return;
+      }
+      processedAnswers.current.add(answerKey);
+      // Clean up old keys after 30 s to avoid memory growth
+      setTimeout(() => processedAnswers.current.delete(answerKey), 30_000);
+
       await callbacksRef.current.handleRemoteAnswer(fromUserId, sdp);
     });
 
@@ -403,7 +418,13 @@ export function useCallSignaling() {
   const stopRingtone = () => {
     try {
       (window as any).__callRingOsc?.stop();
-      (window as any).__callRingCtx?.close();
+      const ctx = (window as any).__callRingCtx as AudioContext | undefined;
+      // Bug 3 fix: only call close() when not already closed
+      if (ctx && ctx.state !== 'closed') {
+        ctx.close().catch(() => {});
+      }
+      (window as any).__callRingOsc = null;
+      (window as any).__callRingCtx = null;
     } catch (e) {}
   };
 
@@ -542,10 +563,24 @@ export function useCallSignaling() {
   const endAndReset = useCallback(() => {
     stopDurationTimer();
     speakingCleanupRef.current?.();
+
+    // Capture scope BEFORE resetting call state
+    const endedScope = useCallStore.getState().activeCall?.scope;
+
     closeAllPeers();
     stopAllMedia();
     resetCall();
-  }, [closeAllPeers, stopAllMedia, resetCall]);
+
+    // ── Chat page reload for DM calls ──
+    // When a direct call ends, both participants reload their /chat page so
+    // the conversation list and call history refresh automatically.
+    if (endedScope === 'dm' && typeof window !== 'undefined') {
+      if (window.location.pathname.startsWith('/chat')) {
+        // router.refresh() re-fetches server components without a full page reload
+        router.refresh();
+      }
+    }
+  }, [closeAllPeers, stopAllMedia, resetCall, router]);
 
   /**
    * Toggle mute

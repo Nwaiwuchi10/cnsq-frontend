@@ -104,20 +104,32 @@ export default function CallScreen({
   const localIsScreenSharing = isSwapped && isScreenSharing;
 
   // ── 1. Remote Audio Playback (Guaranteed 2-way audio) ──────────────────────
+  // Fix: pause + clear srcObject BEFORE assigning a new stream to prevent
+  // AbortError: "play() interrupted by new load request"
   useEffect(() => {
-    if (remoteAudioRef.current) {
-      if (remoteStream && remoteAudioRef.current.srcObject !== remoteStream) {
-        remoteAudioRef.current.srcObject = remoteStream;
-        remoteAudioRef.current
+    const audio = remoteAudioRef.current;
+    if (!audio) return;
+
+    if (audio.srcObject !== remoteStream) {
+      // Step 1: abort any in-flight play() by pausing first
+      audio.pause();
+      audio.srcObject = null;
+
+      if (remoteStream) {
+        // Step 2: assign new stream and play
+        audio.srcObject = remoteStream;
+        audio
           .play()
           .then(() => {
             console.log("[CallScreen] Remote audio playback active");
           })
           .catch((err) => {
-            console.warn("[CallScreen] Remote audio play caught:", err);
+            // NotAllowedError is expected on some browsers until a user gesture;
+            // AbortError would mean another load was triggered — both are benign here
+            if (err?.name !== "AbortError") {
+              console.warn("[CallScreen] Remote audio play caught:", err);
+            }
           });
-      } else if (!remoteStream) {
-        remoteAudioRef.current.srcObject = null;
       }
     }
   }, [remoteStream]);
